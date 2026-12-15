@@ -24,11 +24,30 @@ export interface Profile {
   name: string;
   description: string;
   entries: ProfileEntry[];
+  /** Also read every other standard value the car reports, slowly. */
+  everything?: boolean;
+}
+
+/** Slow rate for the values a profile does not list but the car supports. */
+export const FILL_HZ = 0.2;
+
+/** `entries` plus every supported standard sensor not yet in it, at a slow rate. */
+export function fillWithSupported(
+  entries: ProfileEntry[],
+  catalog: Iterable<Sensor>,
+  supportedIds: ReadonlySet<string>,
+): ProfileEntry[] {
+  const have = new Set(entries.map((e) => e.sensorId));
+  const out = [...entries];
+  for (const s of catalog) {
+    if (s.source === 'standard' && supportedIds.has(s.id) && !have.has(s.id)) out.push({ sensorId: s.id, hz: FILL_HZ });
+  }
+  return out;
 }
 
 export const MIN_HZ = 0.05;
 export const MAX_HZ = 10;
-export const MAX_ACTIVE_SENSORS = 24;
+export const MAX_ACTIVE_SENSORS = 64;
 
 interface State {
   sensorId: string;
@@ -133,11 +152,13 @@ export const BUILTIN_PROFILES: Profile[] = [
   {
     id: 'all',
     name: 'Alles',
+    everything: true,
     description:
-      'Liest alle Werte, die dein Auto liefert. Drehzahl, Ladedruck, Gas und Luftmasse schnell, Temperaturen und Spannung langsam. Werte, die das Auto nicht kennt, werden automatisch ausgelassen.',
+      'Liest alle Standardwerte, die dein Auto meldet. Drehzahl, Ladedruck, Gas und Luftmasse schneller, alles andere langsam nebenbei. Werte, die das Auto nicht kennt, werden automatisch ausgelassen. Je mehr Werte, desto seltener kommt jeder einzelne.',
     entries: [
       { sensorId: 'rpm', hz: 5 },
       { sensorId: 'map', hz: 5 },
+      { sensorId: 'boost_act', hz: 2.5 },
       { sensorId: 'throttle', hz: 3 },
       { sensorId: 'load', hz: 2 },
       { sensorId: 'maf', hz: 2 },
@@ -179,6 +200,7 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 6 },
       { sensorId: 'map', hz: 6 },
+      { sensorId: 'boost_act', hz: 3 },
       { sensorId: 'throttle', hz: 4 },
       { sensorId: 'timing', hz: 3 },
       { sensorId: 'load', hz: 3 },
@@ -196,6 +218,7 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 8 },
       { sensorId: 'map', hz: 8 },
+      { sensorId: 'boost_act', hz: 4 },
       { sensorId: 'throttle', hz: 4 },
       { sensorId: 'speed', hz: 2 },
       { sensorId: 'coolant', hz: 0.7 },
@@ -211,6 +234,7 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 5 },
       { sensorId: 'map', hz: 5 },
+      { sensorId: 'boost_act', hz: 2.5 },
       { sensorId: 'throttle', hz: 3 },
       { sensorId: 'maf', hz: 3 },
       { sensorId: 'rail', hz: 2 },
@@ -226,6 +250,7 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 5 },
       { sensorId: 'map', hz: 5 },
+      { sensorId: 'boost_act', hz: 2.5 },
       { sensorId: 'throttle', hz: 3 },
       { sensorId: 'gr_accel', hz: 3 },
       { sensorId: 'maf', hz: 3 },
@@ -248,6 +273,7 @@ export const BUILTIN_PROFILES: Profile[] = [
       { sensorId: 'lambda_cmd', hz: 2 },
       { sensorId: 'maf', hz: 3 },
       { sensorId: 'map', hz: 3 },
+      { sensorId: 'boost_act', hz: 1.5 },
       { sensorId: 'load', hz: 2 },
       { sensorId: 'rail', hz: 1 },
       { sensorId: 'battery', hz: 0.5 },

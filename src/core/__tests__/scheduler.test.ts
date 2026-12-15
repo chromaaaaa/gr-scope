@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SENSOR_BY_ID, loadCustomSensors } from '../catalog';
-import { BUILTIN_PROFILES, Scheduler, sanitizeProfile } from '../scheduler';
+import { BUILTIN_PROFILES, MAX_ACTIVE_SENSORS, Scheduler, sanitizeProfile } from '../scheduler';
 import { GR_YARIS_SENSORS } from '../toyota';
 
 /** Run the scheduler against a virtual bus that needs `serviceMs` per request. */
@@ -115,7 +115,7 @@ describe('profile sanitising (what the AI layer may ask for)', () => {
   it('caps the number of active sensors', () => {
     const many = [...SENSOR_BY_ID.keys()].map((id) => ({ sensorId: id, hz: 1 }));
     const { entries } = sanitizeProfile([...many, ...many], SENSOR_BY_ID);
-    expect(entries.length).toBeLessThanOrEqual(24);
+    expect(entries.length).toBeLessThanOrEqual(MAX_ACTIVE_SENSORS);
   });
 
   it('only uses sensors that exist in the built-in profiles', () => {

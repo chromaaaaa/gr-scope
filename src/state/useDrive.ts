@@ -183,8 +183,11 @@ export function useDrive() {
 
   /** Remember which of the wanted sensors the car really delivers, so the screen only shows those. */
   const applyProfileResult = useCallback((session: Session, wanted: Array<{ sensorId: string }>) => {
-    const kept = new Set(session.activeSensorIds);
-    setActiveIds(wanted.map((e) => e.sensorId).filter((id) => kept.has(id)));
+    const active = session.activeSensorIds;
+    const kept = new Set(active);
+    const first = wanted.map((e) => e.sensorId).filter((id) => kept.has(id));
+    const listed = new Set(first);
+    setActiveIds([...first, ...active.filter((id) => !listed.has(id))]);
     setUnsupportedNames(wanted.filter((e) => !kept.has(e.sensorId)).map((e) => namesRef.current.get(e.sensorId) ?? e.sensorId));
   }, []);
 
@@ -236,7 +239,7 @@ export function useDrive() {
       }
     });
     try {
-      await session.start(profile.entries);
+      await session.start(profile.entries, profile.everything);
       setSupported({ have: session.supportedIds.size, total: catalog.length });
       applyProfileResult(session, profile.entries);
     } catch {
@@ -290,7 +293,7 @@ export function useDrive() {
     const p = BUILTIN_PROFILES.find((x) => x.id === id);
     const session = sessionRef.current;
     if (p && session) {
-      session.setProfile(p.entries);
+      session.setProfile(p.entries, p.everything);
       applyProfileResult(session, p.entries);
     }
   }, [applyProfileResult]);

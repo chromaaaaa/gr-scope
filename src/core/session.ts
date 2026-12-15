@@ -7,7 +7,7 @@ import { DERIVED_SENSORS, Sensor, decodeValue } from './catalog';
 import { BlockedCommandError, normalize } from './safety';
 import { type DiagnosticReport, readDiagnostics } from './diagnose';
 import { ElmClient, ElmError } from './elm327';
-import { ProfileEntry, Scheduler, sanitizeProfile } from './scheduler';
+import { ProfileEntry, Scheduler, fillWithSupported, sanitizeProfile } from './scheduler';
 
 export interface Sample {
   /** Epoch milliseconds. */
@@ -88,7 +88,7 @@ export class Session {
   }
 
   /** Connect, discover supported sensors and start polling `entries`. */
-  async start(entries: ProfileEntry[]): Promise<void> {
+  async start(entries: ProfileEntry[], fill = false): Promise<void> {
     if (this.running) return;
     this.setStatus({ state: 'connecting' });
     try {
@@ -99,7 +99,7 @@ export class Session {
       await this.elm.close().catch(() => undefined);
       throw e;
     }
-    this.setProfile(entries);
+    this.setProfile(entries, fill);
     this.running = true;
     this.consecutiveFailures = 0;
     this.setStatus({ state: 'running' });
@@ -146,8 +146,14 @@ export class Session {
   }
 
   /** Replace the active sensor selection. Returns what had to be dropped. */
-  setProfile(entries: ProfileEntry[]): Array<{ sensorId: string; reason: string }> {
+  setProfile(entries: ProfileEntry[], fill = false): Array<{ sensorId: string; reason: string }> {
     const { entries: clean, dropped } = sanitizeProfile(entries, this.byId, this.supportedIds);
+    if (fill) {
+      // Everything else the car reports, slowly. Room is capped by MAX_ACTIVE_SENSORS inside sanitizeProfile.
+      const all = sanitizeProfile(fillWithSupported(clean, this.byId.values(), this.supportedIds), this.byId, this.supportedIds);
+      this.scheduler.setProfile(all.entries, this.now());
+      return dropped;
+    }
     this.scheduler.setProfile(clean, this.now());
     return dropped;
   }
@@ -239,20 +245,24 @@ export class Session {
     this.latest.set(sensor.id, value);
     this.emit({ t, sensorId: sensor.id, value, outOfRange: value < sensor.min || value > sensor.max });
 
-    // Derived: boost (bar) = (manifold pressure - ambient pressure) / 100.
-    if (sensor.id === 'map' || sensor.id === 'baro') {
-      const map = this.latest.get('map');
-      if (map !== undefined) {
-        const baro = this.latest.get('baro') ?? 101.3; // standard atmosphere until the car reports it
-        const boost = (map - baro) / 100;
-        const d = DERIVED_SENSORS.find((x) => x.id === 'boost');
-        this.emit({
-          t,
-          sensorId: 'boost',
-          value: boost,
-          outOfRange: d ? boost < d.min || boost > d.max : false,
-          derived: true,
-        });
+    // Derived: boost (bar) = (absolute pressure - ambient pressure) / 100.
+    // Prefers the car's own boost sensor (PID 70) over the manifold pressure when it reports one.
+    if (sensor.id === 'map' || sensor.id === 'baro' || sensor.id === 'boost_act') {
+      const absId = this.latest.has('boost_act') ? 'boost_act' : 'map';
+      if (sensor.id === 'baro' || sensor.id === absId) {
+        const abs = this.latest.get(absId);
+        if (abs !== undefined) {
+          const baro = this.latest.get('baro') ?? 101.3; // standard atmosphere until the car reports it
+          const boost = (abs - baro) / 100;
+          const d = DERIVED_SENSORS.find((x) => x.id === 'boost');
+          this.emit({
+            t,
+            sensorId: 'boost',
+            value: boost,
+            outOfRange: d ? boost < d.min || boost > d.max : false,
+            derived: true,
+          });
+        }
       }
     }
   }
