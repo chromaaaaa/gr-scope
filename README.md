@@ -28,11 +28,11 @@ Play Store ist das nicht geeignet, für den eigenen Gebrauch reicht es.
 ```bash
 npm install
 npx expo install --check      # Paketversionen zum Expo-SDK passend machen
-npm test                      # 111 Tests für den Kern, laufen ohne Auto und ohne Adapter
+npm test                      # 111 Tests für den Kern, laufen ohne Auto und ohne Adapter (mit einem simulierten Adapter im Testordner)
 npm run typecheck
 ```
 
-Die App im Simulator-Modus (ohne Auto) laufen lassen:
+Die App im Entwicklungsmodus starten:
 
 ```bash
 npx expo start

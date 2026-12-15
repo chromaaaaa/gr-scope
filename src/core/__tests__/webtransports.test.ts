@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ElmClient } from '../elm327';
 import { Session } from '../session';
 import { STANDARD_SENSORS } from '../catalog';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 import { WebBleTransport, WebSerialTransport, type BleDeviceLike, type SerialPortLike } from '../../ble/webTransports';
 
 /** A serial port whose far end is the simulated adapter. Chunks are split on purpose to test reassembly. */

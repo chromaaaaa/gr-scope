@@ -87,7 +87,6 @@ export default function App() {
               </Text>
             </View>
             <View style={st.tags}>
-              {live && drive.sourceKind === 'sim' && <Tag tone="amber">Simulierte Fahrzeugdaten</Tag>}
               <Tag tone="ok">Nur lesen</Tag>
               {live && <ConnTag on label="verbunden" />}
               {live && drive.startedAt !== null && <RecTag startedAt={drive.startedAt} count={drive.recorded} />}
@@ -246,13 +245,12 @@ function Start({ drive, busy }: { drive: Drive; busy: boolean }) {
 
         {drive.status.state === 'error' && <Text style={st.error}>{drive.status.message}</Text>}
 
-        <Btn variant="red" label="Simulator starten (ohne Auto)" disabled={busy} onPress={() => drive.connect({ kind: 'sim' })} />
 
         {!isWeb && <Btn label={scanning ? 'Suche läuft ...' : 'OBD-Adapter per Bluetooth suchen'} disabled={busy || scanning} onPress={scan} />}
 
         {isWeb && (
           <>
-            <Btn label="Adapter per COM-Port verbinden (gekoppelter Carista, USB)" disabled={busy || !webSerialSupported()} onPress={() => pickWeb('serial')} />
+            <Btn variant="red" label="Adapter per COM-Port verbinden (gekoppelter Carista, USB)" disabled={busy || !webSerialSupported()} onPress={() => pickWeb('serial')} />
             <Text style={st.hint}>
               Windows: den Adapter zuerst in den Windows-Bluetooth-Einstellungen koppeln (PIN meist 1234 oder 0000), Zündung an.
               Er erscheint dann in der Liste des Browsers. Bei USB-Adaptern passt meist 38400 Baud.
@@ -269,7 +267,7 @@ function Start({ drive, busy }: { drive: Drive; busy: boolean }) {
 
         {classicSupported && (
           <>
-            <Btn label={loadingPaired ? 'Lade ...' : 'Gekoppelte Adapter zeigen (klassisches Bluetooth)'} disabled={busy || loadingPaired} onPress={loadPaired} />
+            <Btn variant="red" label={loadingPaired ? 'Lade ...' : 'Gekoppelte Adapter zeigen (klassisches Bluetooth)'} disabled={busy || loadingPaired} onPress={loadPaired} />
             <Text style={st.hint}>
               Für Adapter wie den weißen Carista: erst in den Android-Bluetooth-Einstellungen koppeln (PIN meist 1234 oder 0000), Zündung an,
               dann hier antippen.

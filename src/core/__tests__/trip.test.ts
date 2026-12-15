@@ -5,7 +5,7 @@ import type { SensorMeta } from '../recorder';
 import { ElmClient } from '../elm327';
 import { Session, type Sample } from '../session';
 import { STANDARD_SENSORS } from '../catalog';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 import { evaluateTrip, tripToMarkdown } from '../trip';
 
 const meta = new Map<string, SensorMeta>([

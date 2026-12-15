@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STANDARD_SENSORS } from '../catalog';
 import { ElmClient, type Transport } from '../elm327';
 import { Recorder } from '../recorder';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 import { Session, type Sample } from '../session';
 import { GR_YARIS_SENSORS } from '../toyota';
 import { summarizeWindow } from '../summary';

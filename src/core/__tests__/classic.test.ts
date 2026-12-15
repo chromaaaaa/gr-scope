@@ -9,7 +9,7 @@ import type { RfcommNative } from '../../../modules/rfcomm-serial';
 import { STANDARD_SENSORS } from '../catalog';
 import { ElmClient } from '../elm327';
 import { Session } from '../session';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 
 /** A stand-in for the Kotlin module that is wired to the simulated adapter. */
 function fakeNative(sim: SimulatedElm, opts: { failConnect?: boolean } = {}) {

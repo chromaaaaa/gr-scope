@@ -1,7 +1,7 @@
 /**
  * ELM327-style adapter client.
  *
- * The transport (BLE, simulator, ...) is private to this class, so every byte
+ * The transport (Bluetooth, USB, ...) is private to this class, so every byte
  * that leaves the app goes through the read-only gate in `safety.ts`.
  */
 import { BlockedCommandError, checkCommand, normalize } from './safety';

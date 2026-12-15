@@ -3,7 +3,7 @@
  * without a vehicle. Speaks the same text protocol as a real adapter
  * (echo/spaces switches, SEARCHING..., NO DATA, '>' prompt, chunked output).
  */
-import type { Transport } from './elm327';
+import type { Transport } from '../../elm327';
 
 export interface SimulatorOptions {
   /** Time one request takes, ms. 60 ms ~ 16 requests/s like a typical BLE adapter. */

@@ -14,7 +14,7 @@ import { ElmClient } from '../elm327';
 import { checkCommand } from '../safety';
 import { Session } from '../session';
 import { STANDARD_SENSORS } from '../catalog';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

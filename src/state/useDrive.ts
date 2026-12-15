@@ -11,14 +11,12 @@ import { buildReport, conditionsAtStart } from '../core/report';
 import { evaluateTrip, tripToMarkdown, type TripEvaluation } from '../core/trip';
 import { BUILTIN_PROFILES } from '../core/scheduler';
 import { Session, type Sample, type SessionStatus } from '../core/session';
-import { SimulatedElm } from '../core/simulator';
 import { BleTransport, getBleManager } from '../ble/bleTransport';
 import { WebBleTransport, WebSerialTransport, type BleDeviceLike, type SerialPortLike } from '../ble/webTransports';
 import { saveOrShare } from './share';
 import { ClassicTransport } from '../ble/classicTransport';
 
 export type Source =
-  | { kind: 'sim' }
   | { kind: 'ble'; deviceId: string; name: string }
   | { kind: 'classic'; address: string; name: string }
   | { kind: 'serial'; port: SerialPortLike; baudRate: number; name: string }
@@ -39,8 +37,6 @@ export interface TileMeta {
 
 function sourceLabel(source: Source): string {
   switch (source.kind) {
-    case 'sim':
-      return 'Simulator';
     case 'serial':
       return 'COM-Port';
     default:
@@ -191,15 +187,13 @@ export function useDrive() {
     let transport;
     try {
       transport =
-        source.kind === 'sim'
-          ? new SimulatedElm()
-          : source.kind === 'ble'
-            ? new BleTransport(getBleManager(), source.deviceId)
-            : source.kind === 'classic'
-              ? new ClassicTransport(source.address)
-              : source.kind === 'serial'
-                ? new WebSerialTransport(source.port, source.baudRate)
-                : new WebBleTransport(source.device);
+        source.kind === 'ble'
+          ? new BleTransport(getBleManager(), source.deviceId)
+          : source.kind === 'classic'
+            ? new ClassicTransport(source.address)
+            : source.kind === 'serial'
+              ? new WebSerialTransport(source.port, source.baudRate)
+              : new WebBleTransport(source.device);
     } catch (e) {
       // e.g. the native Bluetooth module is missing (Expo Go, or a build made before it was added)
       setStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });

@@ -1,6 +1,6 @@
 import { useColorScheme } from 'react-native';
 
-/** Black / white / red palette from the demo. Light and dark follow the system setting. */
+/** Black / white / red GR palette. Light and dark follow the system setting. */
 export interface Palette {
   bg: string;
   surface: string;

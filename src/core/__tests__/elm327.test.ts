@@ -10,7 +10,7 @@ import {
 } from '../elm327';
 import { decodeValue, SENSOR_BY_ID } from '../catalog';
 import { BlockedCommandError } from '../safety';
-import { SimulatedElm } from '../simulator';
+import { SimulatedElm } from './support/simulator';
 import { parseSupportedPids } from '../session';
 
 describe('response parsing', () => {
