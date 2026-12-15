@@ -4,6 +4,16 @@ import { DERIVED_SENSORS, STANDARD_SENSORS } from '../core/catalog';
 import { assessLive, diagnosticsToMarkdown, type DiagnosticReport } from '../core/diagnose';
 import { ElmClient } from '../core/elm327';
 import { GR_YARIS_SENSORS } from '../core/toyota';
+import { correlateRaw, correlationToMarkdown, type CorrelationResult } from '../core/correlate';
+import {
+  SCAN_RANGES,
+  detectEcus,
+  discoveryToMarkdown,
+  scanDids,
+  sensorForDid,
+  type FoundDid,
+  type FoundEcu,
+} from '../core/discover';
 import { EventDetector, type CutEvent } from '../core/events';
 import { detectPulls } from '../core/pulls';
 import { Recorder, type SensorMeta } from '../core/recorder';
@@ -51,7 +61,7 @@ const decimalsFor = (scale: number) => (scale >= 1 ? 0 : scale >= 0.1 ? 1 : 2);
 /** RPM arrives in steps of 0.25; whole numbers are all anyone reads. */
 const DECIMALS_OVERRIDE: Record<string, number> = { rpm: 0 };
 
-export const TILE_META: ReadonlyMap<string, TileMeta> = new Map([
+export const TILE_META: Map<string, TileMeta> = new Map([
   ...STANDARD_SENSORS.map((s): [string, TileMeta] => [
     s.id,
     { id: s.id, name: s.name, unit: s.unit, decimals: DECIMALS_OVERRIDE[s.id] ?? decimalsFor(s.decode.scale) },
@@ -66,7 +76,7 @@ export const TILE_META: ReadonlyMap<string, TileMeta> = new Map([
   ]),
 ]);
 
-const RECORD_META: ReadonlyMap<string, SensorMeta> = new Map(
+const RECORD_META: Map<string, SensorMeta> = new Map(
   [...TILE_META.values()].map((m) => [m.id, { id: m.id, name: m.name, unit: m.unit }]),
 );
 
@@ -105,6 +115,20 @@ export function useDrive() {
   const [diag, setDiag] = useState<DiagnosticReport | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
+
+  // Discovery of manufacturer values ("Entdecker")
+  const [ecus, setEcus] = useState<FoundEcu[] | null>(null);
+  const [foundDids, setFoundDids] = useState<FoundDid[]>([]);
+  const [scan, setScan] = useState<{ job: 'ecus' | 'dids' | null; done: number; total: number; message: string | null }>({
+    job: null,
+    done: 0,
+    total: 0,
+    message: null,
+  });
+  const stopScanRef = useRef(false);
+  const rawLengthsRef = useRef<Map<string, number>>(new Map());
+  const [watching, setWatching] = useState(0);
+  const [correlation, setCorrelation] = useState<CorrelationResult | null>(null);
 
   // Push values to React at ~5 fps; the adapter can deliver faster than the screen needs.
   useEffect(() => {
@@ -204,6 +228,12 @@ export function useDrive() {
     eventsRef.current = [];
     setDiag(null);
     setDiagError(null);
+    setEcus(null);
+    setFoundDids([]);
+    setScan({ job: null, done: 0, total: 0, message: null });
+    rawLengthsRef.current = new Map();
+    setWatching(0);
+    setCorrelation(null);
     setTrip(null);
 
     let transport;
@@ -378,6 +408,105 @@ export function useDrive() {
     }
   }, [diagBusy]);
 
+  // --- Entdecker -------------------------------------------------------------------------------
+
+  const findEcus = useCallback(async () => {
+    const session = sessionRef.current;
+    if (!session || scan.job) return;
+    stopScanRef.current = false;
+    setEcus([]);
+    setScan({ job: 'ecus', done: 0, total: 0, message: null });
+    try {
+      const found = await session.runExclusive((elm) => detectEcus(elm, { isStopped: () => stopScanRef.current, onEcu: (e) => setEcus((l) => [...(l ?? []), e]) }));
+      setEcus(found);
+      setScan({ job: null, done: 0, total: 0, message: found.length === 0 ? 'Kein Steuergerät hat geantwortet.' : null });
+    } catch (e) {
+      setScan({ job: null, done: 0, total: 0, message: e instanceof Error ? e.message : String(e) });
+    }
+  }, [scan.job]);
+
+  const startScan = useCallback(
+    async (header: string, rangeId: string) => {
+      const session = sessionRef.current;
+      const range = SCAN_RANGES.find((r) => r.id === rangeId);
+      if (!session || !range || scan.job) return;
+      stopScanRef.current = false;
+      setScan({ job: 'dids', done: 0, total: 0, message: null });
+      const merge = (list: FoundDid[]) =>
+        setFoundDids((old) => [...old.filter((o) => o.header !== header), ...list].sort((a, b) => (a.header + a.did).localeCompare(b.header + b.did)));
+      try {
+        const res = await session.runExclusive((elm) =>
+          scanDids(elm, {
+            header,
+            range,
+            isStopped: () => stopScanRef.current,
+            onProgress: (done, total, found) => {
+              setScan({ job: 'dids', done, total, message: null });
+              merge([...found]);
+            },
+          }),
+        );
+        merge(res.found);
+        setScan({
+          job: null,
+          done: res.scanned,
+          total: res.total,
+          message: res.reason ?? (res.stopped ? `Abgebrochen nach ${res.scanned} von ${res.total}.` : null),
+        });
+      } catch (e) {
+        setScan({ job: null, done: 0, total: 0, message: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [scan.job],
+  );
+
+  const stopScan = useCallback(() => {
+    stopScanRef.current = true;
+  }, []);
+
+  /** Reads the discovered raw values alongside the known ones, so they can be compared afterwards. */
+  const watchFound = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const sensors = foundDids.map(sensorForDid).filter((x): x is NonNullable<typeof x> => x !== null).slice(0, 24);
+    if (sensors.length === 0) return;
+    for (const x of sensors) {
+      rawLengthsRef.current.set(x.id, x.decode.length);
+      TILE_META.set(x.id, { id: x.id, name: x.name, unit: '', decimals: 0 });
+      RECORD_META.set(x.id, { id: x.id, name: x.name, unit: '' });
+      namesRef.current.set(x.id, x.name);
+    }
+    session.registerSensors(sensors);
+    const known = [
+      { sensorId: 'rpm', hz: 8 },
+      { sensorId: 'throttle', hz: 6 },
+      { sensorId: 'map', hz: 6 },
+      { sensorId: 'speed', hz: 3 },
+      { sensorId: 'load', hz: 3 },
+      { sensorId: 'maf', hz: 3 },
+      { sensorId: 'timing', hz: 2 },
+      { sensorId: 'coolant', hz: 0.5 },
+      { sensorId: 'iat', hz: 0.5 },
+    ];
+    const entries = [...known, ...sensors.map((x) => ({ sensorId: x.id, hz: 2 }))];
+    session.setProfile(entries, false, false);
+    applyProfileResult(session, entries);
+    setWatching(sensors.length);
+    setCorrelation(null);
+    if (!recordingRef.current) startRecording();
+  }, [foundDids, applyProfileResult, startRecording]);
+
+  const analyse = useCallback(() => {
+    const refs = [...STANDARD_SENSORS.map((s) => s.id), 'boost'];
+    setCorrelation(correlateRaw(recorderRef.current.all, rawLengthsRef.current, refs));
+  }, []);
+
+  const exportDiscovery = useCallback(async () => {
+    const names = (id: string) => TILE_META.get(id)?.name ?? id;
+    const text = discoveryToMarkdown(ecus, foundDids) + (correlation ? '\n' + correlationToMarkdown(correlation, names) : '');
+    await shareText(`yaris-entdecker-${stamp()}.md`, text, 'text/markdown', 'Entdeckte Kennungen teilen');
+  }, [ecus, foundDids, correlation, shareText]);
+
   const exportDiagnostics = useCallback(async () => {
     if (!diag) return;
     const live: Record<string, number | undefined> = {};
@@ -426,6 +555,17 @@ export function useDrive() {
     batchSize,
     toyota,
     setToyota,
+    ecus,
+    foundDids,
+    scan,
+    watching,
+    correlation,
+    findEcus,
+    startScan,
+    stopScan,
+    watchFound,
+    analyse,
+    exportDiscovery,
     connect,
     disconnect,
   };

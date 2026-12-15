@@ -155,6 +155,11 @@ export function extractPayload(request: string, frames: number[][]): number[] {
   throw new ElmError('unexpected_response', `No matching response to ${req}`);
 }
 
+export type DidProbe =
+  | { kind: 'data'; bytes: number[] }
+  | { kind: 'refused'; nrc: number }
+  | { kind: 'none' };
+
 export interface ElmOptions {
   /** OBD protocol for ATSP. "0" = automatic. The GR Yaris uses CAN 11/500 ("6"). */
   protocol?: string;
@@ -252,6 +257,33 @@ export class ElmClient {
     return out;
   }
 
+  /**
+   * Read one manufacturer data identifier (service 22) from one ECU and say what came back:
+   * data, a refusal (negative response, with its code) or silence. Never throws for "no data".
+   */
+  async probeDid(header: string, did: string, timeoutMs?: number): Promise<DidProbe> {
+    const id = did.toUpperCase();
+    let lines: string[];
+    try {
+      lines = await this.rawQuery(`22${id}`, header, timeoutMs);
+      assertNoAdapterError(lines);
+    } catch (e) {
+      if (e instanceof ElmError && e.code === 'no_data') return { kind: 'none' };
+      throw e;
+    }
+    const hi = parseInt(id.slice(0, 2), 16);
+    const lo = parseInt(id.slice(2), 16);
+    const frames = parseHexFrames(lines);
+    for (const f of frames) if (f[0] === 0x62 && f[1] === hi && f[2] === lo) return { kind: 'data', bytes: f.slice(3) };
+    for (const f of frames) if (f[0] === 0x7f && f[1] === 0x22) return { kind: 'refused', nrc: f[2] ?? 0 };
+    return { kind: 'none' };
+  }
+
+  /** How long the adapter waits for an answer, in 4 ms steps ("32" = 200 ms, the default). */
+  async setAnswerTimeout(hex: string): Promise<void> {
+    await this.send(`ATST${hex.toUpperCase()}`);
+  }
+
   /** Select the target ECU, send one gated request and return the adapter's cleaned lines. */
   private async rawQuery(request: string, header: string | undefined, timeoutMs: number | undefined): Promise<string[]> {
     const wanted = header ?? '7DF';
@@ -259,8 +291,10 @@ export class ElmClient {
       await this.send(`ATSH${wanted}`);
       this.currentHeader = wanted;
     }
-    // Live data (service 01) has exactly one answering ECU: ask the adapter to return after the first reply.
-    const fast = this.fastReply && normalize(request).startsWith('01');
+    // Live data (service 01) and requests to one named ECU have exactly one answering ECU:
+    // ask the adapter to return after the first reply.
+    const service = normalize(request).slice(0, 2);
+    const fast = this.fastReply && (service === '01' || (service === '22' && header !== undefined));
     let lines = await this.send(request, timeoutMs, fast ? 1 : undefined);
     if (fast && lines.some((l) => l.trim() === '?')) {
       this.fastReply = false; // adapter does not know the hint: go back to plain requests for good

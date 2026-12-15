@@ -25,6 +25,7 @@ import { TILE_META, useDrive, type LiveValue } from './src/state/useDrive';
 import { BUILD, checkForUpdate, type UpdateInfo } from './src/state/updates';
 import { classicSupported, listPairedAdapters, requestClassicPermissions, type PairedDevice } from './src/ble/classicTransport';
 import { Analyse } from './src/ui/Analyse';
+import { Entdecker } from './src/ui/Entdecker';
 import { Diagnose } from './src/ui/Diagnose';
 import { useAppFonts } from './src/ui/fonts';
 import { Btn, Chip, ConnTag, Label, Mark, Panel, Segments, Spark, Tag, useKit } from './src/ui/kit';
@@ -41,7 +42,7 @@ export default function App() {
   const fontsReady = useAppFonts();
   const { c, dark } = useKit();
   const drive = useDrive();
-  const [tab, setTab] = useState<'live' | 'diagnose' | 'analyse'>('live');
+  const [tab, setTab] = useState<'live' | 'diagnose' | 'analyse' | 'entdecker'>('live');
   const live = drive.status.state === 'running';
   const busy = drive.status.state === 'connecting';
   const [race, setRace] = useState(false);
@@ -94,7 +95,7 @@ export default function App() {
           </View>
 
           <View style={st.tabs}>
-            {(['live', 'diagnose', 'analyse'] as const).map((t) => (
+            {(['live', 'diagnose', 'entdecker', 'analyse'] as const).map((t) => (
               <Pressable
                 key={t}
                 accessibilityRole="tab"
@@ -102,7 +103,7 @@ export default function App() {
                 onPress={() => setTab(t)}
                 style={[st.tab, tab === t && { borderBottomColor: c.red }]}
               >
-                <Text style={[st.tabText, tab === t && { color: c.fg }]}>{t === 'live' ? 'Live' : t === 'diagnose' ? 'Diagnose' : 'Analyse'}</Text>
+                <Text style={[st.tabText, tab === t && { color: c.fg }]}>{t === 'live' ? 'Live' : t === 'diagnose' ? 'Diagnose' : t === 'entdecker' ? 'Entdecker' : 'Analyse'}</Text>
               </Pressable>
             ))}
           </View>
@@ -111,6 +112,8 @@ export default function App() {
             <Analyse />
           ) : tab === 'diagnose' ? (
             <Diagnose drive={drive} connected={live} />
+          ) : tab === 'entdecker' ? (
+            <Entdecker drive={drive} connected={live} />
           ) : drive.trip ? (
             <TripView drive={drive} trip={drive.trip} />
           ) : live ? (

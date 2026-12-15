@@ -154,6 +154,22 @@ export class Session {
     });
   }
 
+  /**
+   * Run a longer job that needs the adapter to itself (e.g. a scan). Live polling pauses meanwhile.
+   * The job gets the adapter client and must keep to the read-only gate like everything else.
+   */
+  runExclusive<T>(job: (elm: ElmClient) => Promise<T>): Promise<T> {
+    return this.inLoop(() => job(this.elm));
+  }
+
+  /** Add sensors found while connected (discovered raw values). They count as supported: the car cannot be asked. */
+  registerSensors(sensors: Sensor[]): void {
+    for (const s of sensors) {
+      this.byId.set(s.id, s);
+      this.supportedIds.add(s.id);
+    }
+  }
+
   /** Replace the active sensor selection. Returns what had to be dropped. */
   setProfile(entries: ProfileEntry[], fill = false, paced = false): Array<{ sensorId: string; reason: string }> {
     this.scheduler.paced = paced;

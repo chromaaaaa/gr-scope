@@ -96,3 +96,9 @@ npx expo run:android          # oder: npx expo run:ios (nur auf einem Mac)
 - **Schwellen der Ereignis-Regel** (25 kPa Druckabfall in 1 s bei mindestens 60 % Drosselklappe und 3.000 U/min) sind begründete Startwerte, keine gemessenen. Mit echten Aufzeichnungen nachjustieren.
 - **Import:** Die Zuordnung der Car-Scanner-Namen zu den App-Sensoren kennt nur wenige deutsche und englische Bezeichnungen (z. B. „Motordrehzahl“). Alles andere bleibt unter einer aus dem Namen abgeleiteten Kennung erhalten.
 - **Phase 2/3 (KI):** Schnittstellen sind vorbereitet (`summarizeWindow`, `sanitizeProfile`), die KI-Anbindung selbst fehlt noch.
+
+## Entdecker (Toyota-Werte finden)
+
+Tab „Entdecker": sucht Steuergeräte, fragt Kennungen (Dienst 22) der Reihe nach ab, schreibt die antwortenden Rohwerte während der Fahrt mit
+und vergleicht sie mit Drehzahl, Gas und anderen bekannten Werten (`src/core/discover.ts`, `src/core/correlate.ts`). Nur Leseanfragen. Die
+Vorschläge sind Hinweise und müssen von Hand geprüft werden. Noch nicht an einem echten Auto getestet.
