@@ -26,7 +26,7 @@ describe('update check', () => {
 
   it('never nags development builds or builds without a repo', async () => {
     expect(await checkForUpdate(release('build-99'), 'o/r', Number.NaN)).toBeNull();
-    expect(await checkForUpdate(release('build-99'), undefined, 1)).toBeNull();
+    expect(await checkForUpdate(release('build-99'), '', 1)).toBeNull();
   });
 
   it('ignores failures, odd tags, missing APKs and foreign download hosts', async () => {
