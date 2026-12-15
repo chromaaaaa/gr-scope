@@ -182,6 +182,27 @@ export const STANDARD_SENSORS: Sensor[] = [
   },
 ];
 
+/**
+ * Data bytes in the answer to each mode-01 PID (SAE J1979). Needed to cut a combined answer to a
+ * multi-PID request into its parts. A wrong entry can never produce a wrong value: the parser checks
+ * that every part starts with the PID it expects and gives up on the whole answer otherwise.
+ */
+export const PID_BYTES: Readonly<Record<string, number>> = {
+  '04': 1, '05': 1, '06': 1, '07': 1, '08': 1, '09': 1, '0A': 1, '0B': 1, '0C': 2, '0D': 1, '0E': 1, '0F': 1,
+  '10': 2, '11': 1, '14': 2, '15': 2, '16': 2, '17': 2, '18': 2, '19': 2, '1A': 2, '1B': 2, '1F': 2,
+  '21': 2, '22': 2, '23': 2, '24': 4, '25': 4, '26': 4, '27': 4, '28': 4, '29': 4, '2A': 4, '2B': 4,
+  '2C': 1, '2D': 1, '2E': 1, '2F': 1, '30': 1, '31': 2, '32': 2, '33': 1, '3C': 2, '3D': 2, '3E': 2, '3F': 2,
+  '42': 2, '43': 2, '44': 2, '45': 1, '46': 1, '47': 1, '49': 1, '4A': 1, '4B': 1, '4C': 1, '4D': 2, '4E': 2,
+  '52': 1, '5A': 1, '5C': 1, '5D': 2, '5E': 2, '61': 1, '62': 1, '63': 2,
+};
+
+/** The PID ("0C") of a sensor that can share one request with others, or null if it must be asked alone. */
+export function batchPid(s: Sensor): string | null {
+  if (s.source !== 'standard' || !s.verified || s.header) return null;
+  const m = /^01([0-9A-F]{2})$/.exec(s.request.toUpperCase());
+  return m && PID_BYTES[m[1]] !== undefined ? m[1] : null;
+}
+
 export const SENSOR_BY_ID: ReadonlyMap<string, Sensor> = new Map(
   STANDARD_SENSORS.map((s) => [s.id, s]),
 );

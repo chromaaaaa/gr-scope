@@ -93,6 +93,7 @@ export function useDrive() {
   const [activeIds, setActiveIds] = useState<string[]>([]);
   const [unsupportedNames, setUnsupportedNames] = useState<string[]>([]);
   const [queryRate, setQueryRate] = useState<number | null>(null);
+  const [batchSize, setBatchSize] = useState(1);
   const namesRef = useRef<Map<string, string>>(new Map());
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [events, setEvents] = useState<CutEvent[]>([]);
@@ -124,6 +125,7 @@ export function useDrive() {
       if (tickRef.current % 10 === 0 && sessionRef.current) {
         const r = Object.values(sessionRef.current.achievedRates()).reduce((a, b) => a + b, 0);
         setQueryRate(Number.isFinite(r) ? r : null);
+        setBatchSize(sessionRef.current.batchSize);
       }
     }, 200);
     return () => clearInterval(timer);
@@ -239,7 +241,7 @@ export function useDrive() {
       }
     });
     try {
-      await session.start(profile.entries, profile.everything);
+      await session.start(profile.entries, profile.everything, profile.paced);
       setSupported({ have: session.supportedIds.size, total: catalog.length });
       applyProfileResult(session, profile.entries);
     } catch {
@@ -293,7 +295,7 @@ export function useDrive() {
     const p = BUILTIN_PROFILES.find((x) => x.id === id);
     const session = sessionRef.current;
     if (p && session) {
-      session.setProfile(p.entries, p.everything);
+      session.setProfile(p.entries, p.everything, p.paced);
       applyProfileResult(session, p.entries);
     }
   }, [applyProfileResult]);
@@ -421,6 +423,7 @@ export function useDrive() {
     activeIds,
     unsupportedNames,
     queryRate,
+    batchSize,
     toyota,
     setToyota,
     connect,

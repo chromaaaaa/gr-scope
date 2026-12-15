@@ -11,6 +11,10 @@
  *    serving a sensor raises its pass by 1 / hz (stride scheduling). When the
  *    bus cannot keep up, every sensor therefore slows down in proportion to
  *    its target rate instead of the slow ones starving or all becoming equal.
+ *
+ * Two modes. "Paced" (above) keeps every sensor at its target rate and idles in between, for sparse
+ * profiles. "Full speed" never idles: the bus is always busy and the target rates only act as weights,
+ * so a sensor with twice the target gets twice the share of whatever the adapter can deliver.
  */
 import type { Sensor } from './catalog';
 
@@ -26,6 +30,8 @@ export interface Profile {
   entries: ProfileEntry[];
   /** Also read every other standard value the car reports, slowly. */
   everything?: boolean;
+  /** Keep the exact rates and idle in between (sparse profile) instead of running the bus at full speed. */
+  paced?: boolean;
 }
 
 /** Slow rate for the values a profile does not list but the car supports. */
@@ -88,6 +94,9 @@ export class Scheduler {
     return [...this.states.keys()];
   }
 
+  /** Paced: sensors wait for their interval. Full speed: the bus is never left idle. */
+  paced = true;
+
   /** The sensor that should be queried now, or null if nothing is due yet. */
   next(now: number): string | null {
     let best: State | null = null;
@@ -98,11 +107,33 @@ export class Scheduler {
     return best ? best.sensorId : null;
   }
 
+  /**
+   * The sensors to ask for in one request: the usual next sensor first, then the most deserving others that
+   * `accept` (it sees what has been chosen so far, so it can keep two sensors with the same PID apart).
+   * A first sensor that cannot share a request is returned alone.
+   */
+  nextBatch(now: number, max: number, accept: (id: string, chosen: readonly string[]) => boolean): string[] {
+    const first = this.next(now);
+    if (first === null) return [];
+    if (max <= 1 || !accept(first, [])) return [first];
+    const chosen = [first];
+    const others = [...this.states.values()]
+      .filter((s) => s.sensorId !== first && this.eligible(s, now))
+      .sort((a, b) => a.pass - b.pass);
+    for (const s of others) {
+      if (chosen.length >= max) break;
+      if (accept(s.sensorId, chosen)) chosen.push(s.sensorId);
+    }
+    return chosen;
+  }
+
   /** How long to wait until some sensor becomes due (1..100 ms). */
   nextDelay(now: number): number {
     let soonest = Infinity;
     for (const s of this.states.values()) {
-      const due = Math.max(s.penaltyUntil, s.lastDone === -Infinity ? 0 : s.lastDone + 1000 / s.hz);
+      const due = this.paced
+        ? Math.max(s.penaltyUntil, s.lastDone === -Infinity ? 0 : s.lastDone + 1000 / s.hz)
+        : s.penaltyUntil;
       soonest = Math.min(soonest, due);
     }
     if (!Number.isFinite(soonest)) return 100;
@@ -140,6 +171,7 @@ export class Scheduler {
 
   private eligible(s: State, now: number): boolean {
     if (now < s.penaltyUntil) return false;
+    if (!this.paced) return true;
     return s.lastDone === -Infinity || now - s.lastDone >= 1000 / s.hz;
   }
 }
@@ -182,6 +214,7 @@ export const BUILTIN_PROFILES: Profile[] = [
   },
   {
     id: 'daily',
+    paced: true,
     name: 'Alltag',
     description: 'Sparsames Grundprofil: wenige Werte, selten abgefragt.',
     entries: [

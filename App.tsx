@@ -391,7 +391,7 @@ function Dashboard({ drive, onRace }: { drive: Drive; onRace: () => void }) {
         </Text>
         {drive.queryRate !== null && (
           <Text style={st.hint}>
-            Der Adapter schafft zurzeit {drive.queryRate.toFixed(1)} Abfragen pro Sekunde, verteilt auf {drive.activeIds.length} Werte.
+            Zurzeit kommen {drive.queryRate.toFixed(0)} Werte pro Sekunde an, verteilt auf {drive.activeIds.length} Messgrößen. {drive.batchSize > 1 ? `Das Auto liefert bis zu ${drive.batchSize} Werte pro Anfrage.` : 'Das Auto liefert die Werte einzeln (eine pro Anfrage).'}
           </Text>
         )}
         {drive.unsupportedNames.length > 0 && (

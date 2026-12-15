@@ -5,6 +5,7 @@
  * that leaves the app goes through the read-only gate in `safety.ts`.
  */
 import { BlockedCommandError, checkCommand, normalize } from './safety';
+import { PID_BYTES } from './catalog';
 
 export interface Transport {
   open(): Promise<void>;
@@ -214,12 +215,50 @@ export class ElmClient {
    * `header` selects the target ECU (e.g. "7E0"); omit for the functional address.
    */
   async query(request: string, header?: string, timeoutMs?: number): Promise<number[]> {
+    const started = Date.now();
+    const lines = await this.rawQuery(request, header, timeoutMs);
+    assertNoAdapterError(lines);
+    const payload = extractPayload(request, parseHexFrames(lines));
+    this.lastLatencyMs = Date.now() - started;
+    return payload;
+  }
+
+  /**
+   * Ask for up to six mode-01 PIDs in one request. Returns the data bytes of every PID the answer
+   * contained, in order, keyed by PID ("0C"). The answer is cut using `PID_BYTES` and checked on the way:
+   * a part that does not start with a requested PID ends the walk, so a wrong length can only lose values,
+   * never mix them up. May return fewer entries than asked (an ECU without multi-PID support answers only
+   * the first PID or nothing).
+   */
+  async queryMulti(pids: string[], timeoutMs?: number): Promise<Map<string, number[]>> {
+    const want = pids.map((p) => p.toUpperCase());
+    const request = '01' + want.join('');
+    const started = Date.now();
+    const lines = await this.rawQuery(request, undefined, timeoutMs);
+    assertNoAdapterError(lines);
+    const frame = parseHexFrames(lines).find((f) => f[0] === 0x41);
+    if (!frame) throw new ElmError('unexpected_response', `No matching response to ${request}`);
+    const out = new Map<string, number[]>();
+    const asked = new Set(want);
+    let i = 1;
+    while (i < frame.length) {
+      const pid = frame[i].toString(16).toUpperCase().padStart(2, '0');
+      const len = PID_BYTES[pid];
+      if (!asked.has(pid) || out.has(pid) || len === undefined || i + 1 + len > frame.length) break;
+      out.set(pid, frame.slice(i + 1, i + 1 + len));
+      i += 1 + len;
+    }
+    this.lastLatencyMs = Date.now() - started;
+    return out;
+  }
+
+  /** Select the target ECU, send one gated request and return the adapter's cleaned lines. */
+  private async rawQuery(request: string, header: string | undefined, timeoutMs: number | undefined): Promise<string[]> {
     const wanted = header ?? '7DF';
     if (wanted !== this.currentHeader) {
       await this.send(`ATSH${wanted}`);
       this.currentHeader = wanted;
     }
-    const started = Date.now();
     // Live data (service 01) has exactly one answering ECU: ask the adapter to return after the first reply.
     const fast = this.fastReply && normalize(request).startsWith('01');
     let lines = await this.send(request, timeoutMs, fast ? 1 : undefined);
@@ -227,10 +266,7 @@ export class ElmClient {
       this.fastReply = false; // adapter does not know the hint: go back to plain requests for good
       lines = await this.send(request, timeoutMs);
     }
-    assertNoAdapterError(lines);
-    const payload = extractPayload(request, parseHexFrames(lines));
-    this.lastLatencyMs = Date.now() - started;
-    return payload;
+    return lines;
   }
 
   /** Like `query`, but returns the payload of every ECU that answered. */

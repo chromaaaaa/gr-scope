@@ -3,7 +3,7 @@
  * PIDs the car supports, then polls the selected sensors according to the
  * scheduler and emits decoded samples.
  */
-import { DERIVED_SENSORS, Sensor, decodeValue } from './catalog';
+import { DERIVED_SENSORS, Sensor, batchPid, decodeValue } from './catalog';
 import { BlockedCommandError, normalize } from './safety';
 import { type DiagnosticReport, readDiagnostics } from './diagnose';
 import { ElmClient, ElmError } from './elm327';
@@ -53,6 +53,9 @@ export class Session {
   private running = false;
   private loopDone: Promise<void> = Promise.resolve();
   private consecutiveFailures = 0;
+  /** How many PIDs go into one request. 1 until the probe at connect time shows the car can do more. */
+  private maxBatch = 1;
+  private batchMisses = 0;
   private readonly tasks: Array<{ run: () => Promise<void>; cancel: (e: Error) => void }> = [];
 
   /** Sensor ids the car answers (standard PIDs discovered; manufacturer ones assumed). */
@@ -79,6 +82,11 @@ export class Session {
     return () => this.statusListeners.delete(cb);
   }
 
+  /** PIDs per request that the car handles (1 = one by one). */
+  get batchSize(): number {
+    return this.maxBatch;
+  }
+
   get activeSensorIds(): string[] {
     return this.scheduler.activeIds;
   }
@@ -88,7 +96,7 @@ export class Session {
   }
 
   /** Connect, discover supported sensors and start polling `entries`. */
-  async start(entries: ProfileEntry[], fill = false): Promise<void> {
+  async start(entries: ProfileEntry[], fill = false, paced = false): Promise<void> {
     if (this.running) return;
     this.setStatus({ state: 'connecting' });
     try {
@@ -99,7 +107,8 @@ export class Session {
       await this.elm.close().catch(() => undefined);
       throw e;
     }
-    this.setProfile(entries, fill);
+    this.setProfile(entries, fill, paced);
+    await this.probeBatch();
     this.running = true;
     this.consecutiveFailures = 0;
     this.setStatus({ state: 'running' });
@@ -146,7 +155,8 @@ export class Session {
   }
 
   /** Replace the active sensor selection. Returns what had to be dropped. */
-  setProfile(entries: ProfileEntry[], fill = false): Array<{ sensorId: string; reason: string }> {
+  setProfile(entries: ProfileEntry[], fill = false, paced = false): Array<{ sensorId: string; reason: string }> {
+    this.scheduler.paced = paced;
     const { entries: clean, dropped } = sanitizeProfile(entries, this.byId, this.supportedIds);
     if (fill) {
       // Everything else the car reports, slowly. Room is capped by MAX_ACTIVE_SENSORS inside sanitizeProfile.
@@ -185,18 +195,68 @@ export class Session {
     }
   }
 
+  /** Can this sensor share a request with the ones already chosen? (Not two sensors on the same PID.) */
+  private readonly canBatch = (id: string, chosen: readonly string[]): boolean => {
+    const sensor = this.byId.get(id);
+    const pid = sensor ? batchPid(sensor) : null;
+    if (!pid) return false;
+    return !chosen.some((c) => {
+      const o = this.byId.get(c);
+      return o ? batchPid(o) === pid : false;
+    });
+  };
+
+  /**
+   * Find out how many PIDs per request the car answers: ask for as many selected values as possible in one go and
+   * check that every one came back. Any trouble just means "one by one", which always works.
+   */
+  private async probeBatch(): Promise<void> {
+    this.maxBatch = 1;
+    this.batchMisses = 0;
+    const pids: string[] = [];
+    for (const id of this.scheduler.activeIds) {
+      const sensor = this.byId.get(id);
+      const pid = sensor ? batchPid(sensor) : null;
+      if (pid && !pids.includes(pid)) pids.push(pid);
+      if (pids.length === 6) break;
+    }
+    if (pids.length < 2) return;
+    const sizes = [...new Set([pids.length, Math.min(pids.length, 4), 2])].sort((a, b) => b - a);
+    for (const n of sizes) {
+      try {
+        const got = await this.elm.queryMulti(pids.slice(0, n));
+        if (got.size === n) {
+          this.maxBatch = n;
+          return;
+        }
+      } catch {
+        // not supported at this size; try a smaller one
+      }
+    }
+  }
+
   private async loop(): Promise<void> {
     while (this.running) {
+      // Full speed must never starve the rest of the app (timers, screen updates): hand control back each round.
+      if (!this.scheduler.paced) await this.sleep(0);
       const task = this.tasks.shift();
       if (task) {
         await task.run();
         continue;
       }
-      const id = this.scheduler.next(this.now());
-      if (!id) {
+      const ids =
+        this.maxBatch > 1
+          ? this.scheduler.nextBatch(this.now(), this.maxBatch, this.canBatch)
+          : [this.scheduler.next(this.now())].filter((x): x is string => x !== null);
+      if (ids.length === 0) {
         await this.sleep(this.scheduler.nextDelay(this.now()));
         continue;
       }
+      if (ids.length > 1) {
+        await this.runBatch(ids);
+        continue;
+      }
+      const id = ids[0];
       const sensor = this.byId.get(id);
       if (!sensor) {
         this.scheduler.markFailed(id, this.now(), 60_000);
@@ -217,26 +277,74 @@ export class Session {
         this.emitSample(sensor, value);
       } catch (e) {
         if (!this.running) break;
-        const t = this.now();
-        if (e instanceof BlockedCommandError) {
-          this.scheduler.markFailed(id, t, 3_600_000);
-        } else if (e instanceof ElmError && (e.code === 'no_data' || e.code === 'negative_response')) {
-          this.scheduler.markFailed(id, t, 30_000);
-        } else if (e instanceof ElmError && (e.code === 'timeout' || e.code === 'bus_error' || e.code === 'unexpected_response')) {
-          // A silent adapter is a connection problem, not a sensor problem: retry quickly
-          // and give up after a few misses instead of parking the sensor.
-          const silent = e.code === 'timeout';
-          this.scheduler.markFailed(id, t, silent ? 200 : 1_000);
-          this.consecutiveFailures += silent ? 2 : 1;
-          if (this.consecutiveFailures >= 8) {
-            this.running = false;
-            this.setStatus({ state: 'error', message: 'Adapter antwortet nicht mehr (Verbindung getrennt?)' });
-          }
-        } else {
-          this.running = false;
-          this.setStatus({ state: 'error', message: describe(e) });
-        }
+        this.handleFailure([id], e);
       }
+    }
+  }
+
+  /** Several sensors in one request. All values of one answer share one timestamp. */
+  private async runBatch(ids: string[]): Promise<void> {
+    const sensors = ids.map((id) => this.byId.get(id)!);
+    const pids = sensors.map((s) => batchPid(s)!);
+    const startedAt = this.now();
+    let got: Map<string, number[]>;
+    try {
+      got = await this.elm.queryMulti(pids);
+    } catch (e) {
+      if (!this.running) return;
+      if (e instanceof ElmError && (e.code === 'no_data' || e.code === 'negative_response' || e.code === 'unexpected_response')) {
+        this.noteBatchMiss(); // the car does not take combined requests (any more): fall back to one by one
+        return;
+      }
+      this.handleFailure(ids, e);
+      return;
+    }
+    const t = this.now();
+    let answered = 0;
+    sensors.forEach((sensor, i) => {
+      const data = got.get(pids[i]);
+      const value = data ? decodeValue(sensor.decode, data) : null;
+      if (value === null) {
+        // Parked only when the answer clearly came as a combined one (it holds other values):
+        // then this PID is the odd one out. Otherwise the whole request is the problem (noteBatchMiss).
+        if (got.size >= 2) this.scheduler.markFailed(sensor.id, t, 60_000);
+        return;
+      }
+      answered++;
+      this.scheduler.markDone(sensor.id, t, startedAt);
+      this.emitSample(sensor, value);
+    });
+    if (answered > 0) this.consecutiveFailures = 0;
+    if (got.size < 2) this.noteBatchMiss();
+    else this.batchMisses = 0;
+  }
+
+  private noteBatchMiss(): void {
+    this.batchMisses += 1;
+    if (this.batchMisses >= 2) this.maxBatch = 1;
+  }
+
+  /** Common reaction to an error of a request for `ids` (see the comments on the branches). */
+  private handleFailure(ids: string[], e: unknown): void {
+    const t = this.now();
+    const park = (ms: number) => ids.forEach((id) => this.scheduler.markFailed(id, t, ms));
+    if (e instanceof BlockedCommandError) {
+      park(3_600_000);
+    } else if (e instanceof ElmError && (e.code === 'no_data' || e.code === 'negative_response')) {
+      park(30_000);
+    } else if (e instanceof ElmError && (e.code === 'timeout' || e.code === 'bus_error' || e.code === 'unexpected_response')) {
+      // A silent adapter is a connection problem, not a sensor problem: retry quickly
+      // and give up after a few misses instead of parking the sensor.
+      const silent = e.code === 'timeout';
+      park(silent ? 200 : 1_000);
+      this.consecutiveFailures += silent ? 2 : 1;
+      if (this.consecutiveFailures >= 8) {
+        this.running = false;
+        this.setStatus({ state: 'error', message: 'Adapter antwortet nicht mehr (Verbindung getrennt?)' });
+      }
+    } else {
+      this.running = false;
+      this.setStatus({ state: 'error', message: describe(e) });
     }
   }
 

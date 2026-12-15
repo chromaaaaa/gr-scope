@@ -67,11 +67,10 @@ export function checkCommand(raw: string): GateResult {
 
   switch (service) {
     // SAE J1979 -----------------------------------------------------------
-    case '01': // current data
+    case '01': // current data: one to six PIDs per request (SAE J1979 allows up to six)
+      return rest.length >= 2 && rest.length <= 12 ? ok(cmd) : no('service 01 takes one to six PIDs');
     case '09': // vehicle information
-      return rest.length === 2
-        ? ok(cmd)
-        : no(`service ${service} takes exactly one PID`);
+      return rest.length === 2 ? ok(cmd) : no('service 09 takes exactly one PID');
     case '02': // freeze frame: PID + frame number
       return rest.length === 4 ? ok(cmd) : no('service 02 takes PID + frame number');
     case '03': // stored DTCs

@@ -66,7 +66,7 @@ describe('Session + simulator', () => {
     await wait(150);
     await session.stop();
 
-    const allowed = /^(AT[A-Z0-9@]*|01[0-9A-F]{2}1?)$/;
+    const allowed = /^(AT[A-Z0-9@]*|01(?:[0-9A-F]{2}){1,6}1?)$/;
     for (const line of sim.received) expect(line.replace(/\s+/g, ''), line).toMatch(allowed);
     expect(sim.received.some((l) => l.startsWith('04'))).toBe(false);
   });

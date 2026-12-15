@@ -39,7 +39,10 @@ describe('read-only gate', () => {
     blocked('XYZ');
     blocked('010'); // odd length
     blocked('0101020304050607'); // too long
-    blocked('010C0D'); // more than one PID per request
+    ok('010C0D'); // several PIDs per request are plain reads
+    ok('010C0D0B0511042F'.slice(0, 14)); // six PIDs
+    blocked('010C0D0B05110433'); // seven PIDs
+    blocked('0902'.concat('01')); // service 09 stays one PID
   });
 
   it('blocks dangerous or unknown AT commands', () => {
