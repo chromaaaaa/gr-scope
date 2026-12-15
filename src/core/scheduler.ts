@@ -1,0 +1,263 @@
+/**
+ * Query scheduler.
+ *
+ * An ELM-type adapter manages roughly 10-20 requests per second in total, so
+ * the app cannot poll everything as fast as it would like. Each active sensor
+ * has a target rate (Hz).
+ *
+ *  - A sensor is only eligible once its interval (1 / hz) has passed, so a
+ *    sparse profile really is sparse and does not load the ECU needlessly.
+ *  - Among eligible sensors the one with the lowest "pass" value goes first;
+ *    serving a sensor raises its pass by 1 / hz (stride scheduling). When the
+ *    bus cannot keep up, every sensor therefore slows down in proportion to
+ *    its target rate instead of the slow ones starving or all becoming equal.
+ */
+import type { Sensor } from './catalog';
+
+export interface ProfileEntry {
+  sensorId: string;
+  hz: number;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  description: string;
+  entries: ProfileEntry[];
+}
+
+export const MIN_HZ = 0.05;
+export const MAX_HZ = 10;
+export const MAX_ACTIVE_SENSORS = 24;
+
+interface State {
+  sensorId: string;
+  hz: number;
+  lastDone: number; // ms, -Infinity = never
+  completed: number;
+  penaltyUntil: number;
+  pass: number;
+}
+
+export class Scheduler {
+  private states = new Map<string, State>();
+  private startedAt = 0;
+
+  setProfile(entries: ProfileEntry[], now: number): void {
+    let vtime = Infinity;
+    for (const s of this.states.values()) vtime = Math.min(vtime, s.pass);
+    if (!Number.isFinite(vtime)) vtime = 0;
+
+    const next = new Map<string, State>();
+    for (const e of entries.slice(0, MAX_ACTIVE_SENSORS)) {
+      const hz = Math.min(Math.max(e.hz, MIN_HZ), MAX_HZ);
+      const old = this.states.get(e.sensorId);
+      next.set(e.sensorId, {
+        sensorId: e.sensorId,
+        hz,
+        lastDone: old?.lastDone ?? -Infinity,
+        completed: old?.completed ?? 0,
+        penaltyUntil: old?.penaltyUntil ?? 0,
+        pass: old?.pass ?? vtime, // newcomers start level with the current front-runner
+      });
+    }
+    this.states = next;
+    this.startedAt = now;
+  }
+
+  get activeIds(): string[] {
+    return [...this.states.keys()];
+  }
+
+  /** The sensor that should be queried now, or null if nothing is due yet. */
+  next(now: number): string | null {
+    let best: State | null = null;
+    for (const s of this.states.values()) {
+      if (!this.eligible(s, now)) continue;
+      if (best === null || s.pass < best.pass) best = s;
+    }
+    return best ? best.sensorId : null;
+  }
+
+  /** How long to wait until some sensor becomes due (1..100 ms). */
+  nextDelay(now: number): number {
+    let soonest = Infinity;
+    for (const s of this.states.values()) {
+      const due = Math.max(s.penaltyUntil, s.lastDone === -Infinity ? 0 : s.lastDone + 1000 / s.hz);
+      soonest = Math.min(soonest, due);
+    }
+    if (!Number.isFinite(soonest)) return 100;
+    return Math.min(100, Math.max(1, Math.ceil(soonest - now)));
+  }
+
+  /**
+   * Record a finished query. `startedAt` is when it was sent: intervals are
+   * measured start-to-start, so the achieved rate matches the target even
+   * though every request takes time.
+   */
+  markDone(sensorId: string, now: number, startedAt: number = now): void {
+    const s = this.states.get(sensorId);
+    if (!s) return;
+    s.lastDone = startedAt;
+    s.completed += 1;
+    s.pass += 1 / s.hz;
+  }
+
+  /** Back off a sensor that answered "no data" or failed, so it cannot hog the bus. */
+  markFailed(sensorId: string, now: number, backoffMs: number): void {
+    const s = this.states.get(sensorId);
+    if (!s) return;
+    s.lastDone = now;
+    s.penaltyUntil = now + backoffMs;
+  }
+
+  /** Measured rate per sensor since the profile was set (queries / second). */
+  achievedRates(now: number): Record<string, number> {
+    const seconds = Math.max((now - this.startedAt) / 1000, 1e-6);
+    const out: Record<string, number> = {};
+    for (const s of this.states.values()) out[s.sensorId] = s.completed / seconds;
+    return out;
+  }
+
+  private eligible(s: State, now: number): boolean {
+    if (now < s.penaltyUntil) return false;
+    return s.lastDone === -Infinity || now - s.lastDone >= 1000 / s.hz;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Profiles
+// ---------------------------------------------------------------------------
+
+export const BUILTIN_PROFILES: Profile[] = [
+  {
+    id: 'daily',
+    name: 'Alltag',
+    description: 'Sparsames Grundprofil: wenige Werte, selten abgefragt.',
+    entries: [
+      { sensorId: 'rpm', hz: 2 },
+      { sensorId: 'speed', hz: 1 },
+      { sensorId: 'coolant', hz: 0.5 },
+      { sensorId: 'oil_temp', hz: 0.3 },
+      { sensorId: 'battery', hz: 0.3 },
+      { sensorId: 'fuel_level', hz: 0.1 },
+    ],
+  },
+  {
+    id: 'track',
+    name: 'Rennstrecke',
+    description: 'Schnelle Werte für Ladedruck und Motor, Temperaturen nebenbei.',
+    entries: [
+      { sensorId: 'rpm', hz: 6 },
+      { sensorId: 'map', hz: 6 },
+      { sensorId: 'throttle', hz: 4 },
+      { sensorId: 'timing', hz: 3 },
+      { sensorId: 'load', hz: 3 },
+      { sensorId: 'speed', hz: 2 },
+      { sensorId: 'coolant', hz: 0.7 },
+      { sensorId: 'oil_temp', hz: 0.7 },
+      { sensorId: 'iat', hz: 0.7 },
+      { sensorId: 'baro', hz: 0.2 },
+    ],
+  },
+  {
+    id: 'race',
+    name: 'Race',
+    description: 'Nur das, was der Race-Modus zeigt: Drehzahl, Ladedruck, Gas, Tempo, Temperaturen.',
+    entries: [
+      { sensorId: 'rpm', hz: 8 },
+      { sensorId: 'map', hz: 8 },
+      { sensorId: 'throttle', hz: 4 },
+      { sensorId: 'speed', hz: 2 },
+      { sensorId: 'coolant', hz: 0.7 },
+      { sensorId: 'oil_temp', hz: 0.7 },
+      { sensorId: 'iat', hz: 0.5 },
+      { sensorId: 'baro', hz: 0.2 },
+    ],
+  },
+  {
+    id: 'cut',
+    name: 'Schnitt-Jäger',
+    description: 'Für Leistungsschnitte unter Volllast: wenige Werte, dafür schnell. Die Ereignis-Aufnahme schaut mit.',
+    entries: [
+      { sensorId: 'rpm', hz: 5 },
+      { sensorId: 'map', hz: 5 },
+      { sensorId: 'throttle', hz: 3 },
+      { sensorId: 'maf', hz: 3 },
+      { sensorId: 'rail', hz: 2 },
+      { sensorId: 'coolant', hz: 0.3 },
+      { sensorId: 'oil_temp', hz: 0.3 },
+    ],
+  },
+  {
+    id: 'cut_gr',
+    name: 'Schnitt-Jäger + Toyota',
+    description:
+      'Wie Schnitt-Jäger, plus ungeprüfte Toyota-Werte (Gaspedal, Rohwerte Kraftstoffdruck, Aussetzer). Nur wenn die Toyota-Werte beim Verbinden aktiviert sind.',
+    entries: [
+      { sensorId: 'rpm', hz: 5 },
+      { sensorId: 'map', hz: 5 },
+      { sensorId: 'throttle', hz: 3 },
+      { sensorId: 'gr_accel', hz: 3 },
+      { sensorId: 'maf', hz: 3 },
+      { sensorId: 'rail', hz: 2 },
+      { sensorId: 'gr_raw_1f6d', hz: 2 },
+      { sensorId: 'gr_raw_10cd', hz: 2 },
+      { sensorId: 'gr_misfire1', hz: 1 },
+      { sensorId: 'coolant', hz: 0.3 },
+      { sensorId: 'oil_temp', hz: 0.3 },
+    ],
+  },
+  {
+    id: 'diagnose',
+    name: 'Diagnose',
+    description: 'Gemisch und Kraftstoffsystem im Blick: Trims, Lambda, Last.',
+    entries: [
+      { sensorId: 'rpm', hz: 3 },
+      { sensorId: 'stft', hz: 2 },
+      { sensorId: 'ltft', hz: 1 },
+      { sensorId: 'lambda_cmd', hz: 2 },
+      { sensorId: 'maf', hz: 3 },
+      { sensorId: 'map', hz: 3 },
+      { sensorId: 'load', hz: 2 },
+      { sensorId: 'rail', hz: 1 },
+      { sensorId: 'battery', hz: 0.5 },
+      { sensorId: 'coolant', hz: 0.5 },
+      { sensorId: 'iat', hz: 0.5 },
+    ],
+  },
+];
+
+/**
+ * Validate a profile that came from somewhere untrusted (the AI layer, a file).
+ * Unknown or unsupported sensors are dropped, rates are clamped, the sensor
+ * count is capped. The result is always safe to hand to `Scheduler.setProfile`.
+ */
+export function sanitizeProfile(
+  entries: ProfileEntry[],
+  catalog: ReadonlyMap<string, Sensor>,
+  supportedIds?: ReadonlySet<string>,
+): { entries: ProfileEntry[]; dropped: Array<{ sensorId: string; reason: string }> } {
+  const dropped: Array<{ sensorId: string; reason: string }> = [];
+  const kept = new Map<string, ProfileEntry>();
+  for (const e of entries) {
+    if (typeof e?.sensorId !== 'string' || !catalog.has(e.sensorId)) {
+      dropped.push({ sensorId: String(e?.sensorId), reason: 'unknown sensor' });
+      continue;
+    }
+    if (supportedIds && !supportedIds.has(e.sensorId)) {
+      dropped.push({ sensorId: e.sensorId, reason: 'not supported by this car' });
+      continue;
+    }
+    if (!Number.isFinite(e.hz)) {
+      dropped.push({ sensorId: e.sensorId, reason: 'invalid rate' });
+      continue;
+    }
+    if (kept.size >= MAX_ACTIVE_SENSORS && !kept.has(e.sensorId)) {
+      dropped.push({ sensorId: e.sensorId, reason: 'too many sensors' });
+      continue;
+    }
+    kept.set(e.sensorId, { sensorId: e.sensorId, hz: Math.min(Math.max(e.hz, MIN_HZ), MAX_HZ) });
+  }
+  return { entries: [...kept.values()], dropped };
+}

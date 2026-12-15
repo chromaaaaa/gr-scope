@@ -1,0 +1,10 @@
+GR Yaris Scope für Windows (Chrome oder Edge)
+
+1. Den Carista-Adapter in Windows koppeln: Einstellungen > Bluetooth und Geräte > Gerät hinzufügen > Bluetooth.
+   PIN meist 1234 oder 0000. Zündung muss an sein.
+2. GR-Yaris-Scope.html doppelklicken (öffnet im Browser).
+3. In der App "Adapter per COM-Port verbinden" und den Adapter in der Liste wählen.
+   Ohne Auto: "Simulator starten".
+
+Nur Lese-Anfragen, kein Codieren, kein Löschen von Fehlern. Nicht mit echtem Adapter getestet.
+Nur ein Programm gleichzeitig darf den COM-Port nutzen.
