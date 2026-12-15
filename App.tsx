@@ -324,7 +324,7 @@ function Dashboard({ drive, onRace }: { drive: Drive; onRace: () => void }) {
   const wide = width >= 760;
   const contentW = Math.min(width - 32, MAX_WIDTH);
 
-  const ids = drive.profile.entries.map((e) => e.sensorId);
+  const ids = [...drive.activeIds];
   if (ids.includes('map')) ids.push('boost');
 
   const cols = Math.max(2, Math.floor((contentW + 12) / (150 + 12)));
@@ -383,12 +383,20 @@ function Dashboard({ drive, onRace }: { drive: Drive; onRace: () => void }) {
 
       <Panel title="Sensor-Profil">
         <Text style={st.hint}>
-          Alle gelesenen Werte werden aufgezeichnet, bis du die Aufzeichnung stoppst oder die Fahrt beendest, und danach ausgewertet. „Aufzeichnung stoppen“ lässt die Verbindung offen. Wie dicht, bestimmt das Profil: „Schnitt-Jäger“ und „Rennstrecke“ lesen schneller als „Alltag“.
+          Alle gelesenen Werte werden aufgezeichnet, bis du die Aufzeichnung stoppst oder die Fahrt beendest, und danach ausgewertet. „Aufzeichnung stoppen“ lässt die Verbindung offen. Wie dicht, bestimmt das Profil: „Alles“ liest alle Werte, die das Auto liefert. „Schnitt-Jäger“ und „Rennstrecke“ lesen weniger Werte dafür schneller, „Alltag“ am sparsamsten.
         </Text>
         <Text style={st.hint}>
           {drive.profile.description}
           {drive.supported ? ` Fahrzeug unterstützt ${drive.supported.have} von ${drive.supported.total} bekannten Standardwerten.` : ''}
         </Text>
+        {drive.queryRate !== null && (
+          <Text style={st.hint}>
+            Der Adapter schafft zurzeit {drive.queryRate.toFixed(1)} Abfragen pro Sekunde, verteilt auf {drive.activeIds.length} Werte.
+          </Text>
+        )}
+        {drive.unsupportedNames.length > 0 && (
+          <Text style={st.hint}>Vom Auto nicht geliefert, daher ausgelassen: {drive.unsupportedNames.join(', ')}.</Text>
+        )}
         <View style={st.chips}>
           {BUILTIN_PROFILES.map((p) => (
             <Chip key={p.id} label={p.name} on={drive.profileId === p.id} onPress={() => drive.selectProfile(p.id)} />

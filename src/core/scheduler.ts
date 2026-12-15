@@ -131,6 +131,35 @@ export class Scheduler {
 
 export const BUILTIN_PROFILES: Profile[] = [
   {
+    id: 'all',
+    name: 'Alles',
+    description:
+      'Liest alle Werte, die dein Auto liefert. Drehzahl, Ladedruck, Gas und Luftmasse schnell, Temperaturen und Spannung langsam. Werte, die das Auto nicht kennt, werden automatisch ausgelassen.',
+    entries: [
+      { sensorId: 'rpm', hz: 5 },
+      { sensorId: 'map', hz: 5 },
+      { sensorId: 'throttle', hz: 3 },
+      { sensorId: 'load', hz: 2 },
+      { sensorId: 'maf', hz: 2 },
+      { sensorId: 'timing', hz: 2 },
+      { sensorId: 'speed', hz: 1 },
+      { sensorId: 'stft', hz: 1 },
+      { sensorId: 'lambda_cmd', hz: 1 },
+      { sensorId: 'rail', hz: 1 },
+      { sensorId: 'abs_load', hz: 0.5 },
+      { sensorId: 'fuel_rate', hz: 0.5 },
+      { sensorId: 'coolant', hz: 0.5 },
+      { sensorId: 'iat', hz: 0.5 },
+      { sensorId: 'oil_temp', hz: 0.3 },
+      { sensorId: 'battery', hz: 0.3 },
+      { sensorId: 'ltft', hz: 0.3 },
+      { sensorId: 'baro', hz: 0.2 },
+      { sensorId: 'ambient', hz: 0.1 },
+      { sensorId: 'fuel_level', hz: 0.1 },
+      { sensorId: 'runtime', hz: 0.1 },
+    ],
+  },
+  {
     id: 'daily',
     name: 'Alltag',
     description: 'Sparsames Grundprofil: wenige Werte, selten abgefragt.',

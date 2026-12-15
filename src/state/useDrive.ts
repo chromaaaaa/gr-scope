@@ -90,12 +90,17 @@ export function useDrive() {
   const [recording, setRecording] = useState(false);
   const [recorded, setRecorded] = useState(0);
   const [supported, setSupported] = useState<{ have: number; total: number } | null>(null);
+  const [activeIds, setActiveIds] = useState<string[]>([]);
+  const [unsupportedNames, setUnsupportedNames] = useState<string[]>([]);
+  const [queryRate, setQueryRate] = useState<number | null>(null);
+  const namesRef = useRef<Map<string, string>>(new Map());
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [events, setEvents] = useState<CutEvent[]>([]);
   const [notes, setNotes] = useState('');
   const [toyota, setToyota] = useState(false);
   const [trip, setTrip] = useState<TripEvaluation | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const tickRef = useRef(0);
   const [diag, setDiag] = useState<DiagnosticReport | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
@@ -115,6 +120,11 @@ export function useDrive() {
       setValues({ ...valuesRef.current });
       setHistory(Object.fromEntries([...h].map(([id, arr]) => [id, [...arr]])));
       if (recordingRef.current) setRecorded(recorderRef.current.count);
+      tickRef.current += 1;
+      if (tickRef.current % 10 === 0 && sessionRef.current) {
+        const r = Object.values(sessionRef.current.achievedRates()).reduce((a, b) => a + b, 0);
+        setQueryRate(Number.isFinite(r) ? r : null);
+      }
     }, 200);
     return () => clearInterval(timer);
   }, []);
@@ -171,6 +181,13 @@ export function useDrive() {
     );
   }, []);
 
+  /** Remember which of the wanted sensors the car really delivers, so the screen only shows those. */
+  const applyProfileResult = useCallback((session: Session, wanted: Array<{ sensorId: string }>) => {
+    const kept = new Set(session.activeSensorIds);
+    setActiveIds(wanted.map((e) => e.sensorId).filter((id) => kept.has(id)));
+    setUnsupportedNames(wanted.filter((e) => !kept.has(e.sensorId)).map((e) => namesRef.current.get(e.sensorId) ?? e.sensorId));
+  }, []);
+
   const connect = useCallback(async (source: Source) => {
     if (sessionRef.current) return;
     valuesRef.current = {};
@@ -202,6 +219,10 @@ export function useDrive() {
     const catalog = toyota ? [...STANDARD_SENSORS, ...GR_YARIS_SENSORS] : STANDARD_SENSORS;
     const session = new Session(new ElmClient(transport), catalog);
     sessionRef.current = session;
+    namesRef.current = new Map(catalog.map((x) => [x.id, x.name]));
+    setActiveIds([]);
+    setUnsupportedNames([]);
+    setQueryRate(null);
     // Everything is logged from here until the recording is stopped.
     wasRunningRef.current = false;
     labelRef.current = sourceLabel(source);
@@ -217,6 +238,7 @@ export function useDrive() {
     try {
       await session.start(profile.entries);
       setSupported({ have: session.supportedIds.size, total: catalog.length });
+      applyProfileResult(session, profile.entries);
     } catch {
       sessionRef.current = null; // status already carries the error message
       recordingRef.current = false;
@@ -224,7 +246,7 @@ export function useDrive() {
       tripRef.current = null;
       setStartedAt(null);
     }
-  }, [profile, toyota, beginRecording]);
+  }, [profile, toyota, beginRecording, applyProfileResult]);
 
   /** Ends the drive: stops logging, evaluates, and closes the connection. */
   const finish = useCallback(
@@ -266,8 +288,12 @@ export function useDrive() {
   const selectProfile = useCallback((id: string) => {
     setProfileId(id);
     const p = BUILTIN_PROFILES.find((x) => x.id === id);
-    if (p) sessionRef.current?.setProfile(p.entries);
-  }, []);
+    const session = sessionRef.current;
+    if (p && session) {
+      session.setProfile(p.entries);
+      applyProfileResult(session, p.entries);
+    }
+  }, [applyProfileResult]);
 
   const shareText = useCallback(async (name: string, content: string, mimeType: string, title: string) => {
     try {
@@ -389,6 +415,9 @@ export function useDrive() {
     setNotes,
     exportMessage,
     supported,
+    activeIds,
+    unsupportedNames,
+    queryRate,
     toyota,
     setToyota,
     connect,

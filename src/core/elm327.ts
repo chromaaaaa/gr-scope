@@ -166,6 +166,7 @@ export class ElmClient {
   private chain: Promise<unknown> = Promise.resolve();
   private currentHeader: string | null = null;
   private opened = false;
+  private fastReply = true;
 
   /** Round-trip time of the most recent successful query, in ms. */
   public lastLatencyMs = 0;
@@ -196,10 +197,13 @@ export class ElmClient {
   }
 
   /** Send one gated command and return the cleaned response lines. */
-  send(command: string, timeoutMs?: number): Promise<string[]> {
+  send(command: string, timeoutMs?: number, expectReplies?: 1): Promise<string[]> {
     const gate = checkCommand(command);
     if (!gate.ok) return Promise.reject(new BlockedCommandError(command, gate.reason));
-    const run = () => this.sendNow(gate.command, timeoutMs ?? this.options.defaultTimeoutMs ?? 2500);
+    // Adapter-side hint ("one reply expected"): the adapter answers as soon as that reply arrived
+    // instead of waiting out its timeout for further ECUs. The gate has already approved the request itself.
+    const wire = expectReplies && gate.kind === 'obd' ? gate.command + String(expectReplies) : gate.command;
+    const run = () => this.sendNow(wire, timeoutMs ?? this.options.defaultTimeoutMs ?? 2500);
     const next = this.chain.then(run, run);
     this.chain = next.catch(() => undefined);
     return next;
@@ -216,7 +220,13 @@ export class ElmClient {
       this.currentHeader = wanted;
     }
     const started = Date.now();
-    const lines = await this.send(request, timeoutMs);
+    // Live data (service 01) has exactly one answering ECU: ask the adapter to return after the first reply.
+    const fast = this.fastReply && normalize(request).startsWith('01');
+    let lines = await this.send(request, timeoutMs, fast ? 1 : undefined);
+    if (fast && lines.some((l) => l.trim() === '?')) {
+      this.fastReply = false; // adapter does not know the hint: go back to plain requests for good
+      lines = await this.send(request, timeoutMs);
+    }
     assertNoAdapterError(lines);
     const payload = extractPayload(request, parseHexFrames(lines));
     this.lastLatencyMs = Date.now() - started;

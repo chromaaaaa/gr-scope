@@ -104,6 +104,28 @@ describe('ElmClient with the simulator', () => {
     expect(rpm).toBeLessThan(7000);
   });
 
+  it('asks the adapter for a single reply on live data, but not on other services', async () => {
+    const { sim, elm } = makeClient();
+    await elm.connect();
+    await elm.query('010C');
+    await elm.query('0902');
+    expect(sim.received).toContain('010C1');
+    expect(sim.received).toContain('0902');
+    expect(sim.received).not.toContain('09021');
+  });
+
+  it('falls back to plain requests when the adapter does not know the reply-count digit', async () => {
+    const sim = new SimulatedElm({ latencyMs: 0 });
+    sim.acceptsReplyCount = false;
+    const elm = new ElmClient(sim);
+    await elm.connect();
+    const payload = await elm.query('010C');
+    expect(payload.length).toBe(2);
+    await elm.query('010D');
+    const live = sim.received.filter((l) => l.startsWith('010'));
+    expect(live).toEqual(['010C1', '010C', '010D']); // tried once, then never again
+  });
+
   it('reports NO DATA for unsupported PIDs', async () => {
     const { elm } = makeClient();
     await elm.connect();

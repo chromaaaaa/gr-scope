@@ -164,6 +164,9 @@ export class SimulatedElm implements Transport {
     }
   }
 
+  /** Set false to imitate a simple adapter that answers "?" to the reply-count digit. */
+  public acceptsReplyCount = true;
+
   private respond(line: string): void {
     const cmd = line.replace(/\s+/g, '').toUpperCase();
     let body: string;
@@ -171,7 +174,13 @@ export class SimulatedElm implements Transport {
     if (cmd.startsWith('AT')) {
       body = this.at(cmd);
     } else {
-      body = this.obd(cmd);
+      // A real ELM327 accepts one extra digit after an OBD request: the number of replies to wait for.
+      body =
+        cmd.length % 2 === 1
+          ? this.acceptsReplyCount
+            ? this.obd(cmd.slice(0, -1))
+            : '?'
+          : this.obd(cmd);
     }
     const text = (this.echo ? line + '\r' : '') + body + '\r\r>';
     this.deliver(text);

@@ -4,6 +4,7 @@ import { ElmClient, type Transport } from '../elm327';
 import { Recorder } from '../recorder';
 import { SimulatedElm } from './support/simulator';
 import { Session, type Sample } from '../session';
+import { BUILTIN_PROFILES } from '../scheduler';
 import { GR_YARIS_SENSORS } from '../toyota';
 import { summarizeWindow } from '../summary';
 
@@ -43,6 +44,21 @@ describe('Session + simulator', () => {
     expect(session.status.state).toBe('stopped');
   });
 
+  it('the default profile logs boost and many sensors, not just a handful', async () => {
+    const sim = new SimulatedElm({ latencyMs: 1 });
+    const session = new Session(new ElmClient(sim), STANDARD_SENSORS);
+    const samples: Sample[] = [];
+    session.onSample((s) => samples.push(s));
+    expect(BUILTIN_PROFILES[0].id).toBe('all');
+    await session.start(BUILTIN_PROFILES[0].entries);
+    await wait(1500);
+    await session.stop();
+    const ids = new Set(samples.map((s) => s.sensorId));
+    expect(ids.has('boost')).toBe(true);
+    expect(ids.has('rpm')).toBe(true);
+    expect(ids.size).toBeGreaterThanOrEqual(8);
+  });
+
   it('only ever sends read requests to the adapter', async () => {
     const sim = new SimulatedElm({ latencyMs: 0 });
     const session = new Session(new ElmClient(sim), STANDARD_SENSORS);
@@ -50,7 +66,7 @@ describe('Session + simulator', () => {
     await wait(150);
     await session.stop();
 
-    const allowed = /^(AT[A-Z0-9@]*|01[0-9A-F]{2})$/;
+    const allowed = /^(AT[A-Z0-9@]*|01[0-9A-F]{2}1?)$/;
     for (const line of sim.received) expect(line.replace(/\s+/g, ''), line).toMatch(allowed);
     expect(sim.received.some((l) => l.startsWith('04'))).toBe(false);
   });
