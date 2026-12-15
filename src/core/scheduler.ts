@@ -234,7 +234,6 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 5 },
       { sensorId: 'map', hz: 5 },
-      { sensorId: 'boost_act', hz: 2.5 },
       { sensorId: 'throttle', hz: 3 },
       { sensorId: 'maf', hz: 3 },
       { sensorId: 'rail', hz: 2 },
@@ -250,7 +249,6 @@ export const BUILTIN_PROFILES: Profile[] = [
     entries: [
       { sensorId: 'rpm', hz: 5 },
       { sensorId: 'map', hz: 5 },
-      { sensorId: 'boost_act', hz: 2.5 },
       { sensorId: 'throttle', hz: 3 },
       { sensorId: 'gr_accel', hz: 3 },
       { sensorId: 'maf', hz: 3 },
@@ -273,7 +271,6 @@ export const BUILTIN_PROFILES: Profile[] = [
       { sensorId: 'lambda_cmd', hz: 2 },
       { sensorId: 'maf', hz: 3 },
       { sensorId: 'map', hz: 3 },
-      { sensorId: 'boost_act', hz: 1.5 },
       { sensorId: 'load', hz: 2 },
       { sensorId: 'rail', hz: 1 },
       { sensorId: 'battery', hz: 0.5 },
