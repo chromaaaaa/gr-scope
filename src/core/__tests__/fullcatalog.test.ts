@@ -159,3 +159,31 @@ describe('several values per request', () => {
     for (const v of map) expect(v).toBe(160); // never a misread value
   });
 });
+
+describe('race mode pages and alerts', () => {
+  const known = new Set([...STANDARD_SENSORS, ...GR_YARIS_SENSORS].map((s) => s.id).concat(['boost']));
+
+  it('only show sensors that exist, and the race profile reads everything the pages need', async () => {
+    const { RACE_PAGES } = await import('../race');
+    const raceProfile = BUILTIN_PROFILES.find((p) => p.id === 'race')!.entries.map((e) => e.sensorId);
+    for (const page of RACE_PAGES) {
+      for (const id of [page.big, ...page.mids, ...page.smalls]) expect(known.has(id), `${page.id}: ${id}`).toBe(true);
+    }
+    const first = RACE_PAGES.slice(0, 2); // driving and cut-hunting pages must work with the race profile
+    for (const page of first) {
+      for (const id of [page.big, ...page.mids, ...page.smalls]) {
+        expect(raceProfile.includes(id) || id === 'boost', `${page.id}: ${id}`).toBe(true);
+      }
+    }
+  });
+
+  it('raises a banner only for critical, present values', async () => {
+    const { raceAlerts, DEFAULT_LIMITS, nextDim, DIM_STEPS } = await import('../race');
+    expect(raceAlerts({ coolant: 90, oil_temp: 100 }, DEFAULT_LIMITS)).toEqual([]);
+    expect(raceAlerts({ coolant: 106 }, DEFAULT_LIMITS)).toEqual([]); // warning level: colour only, no banner
+    expect(raceAlerts({ coolant: 113, oil_temp: 150 }, DEFAULT_LIMITS).map((a) => a.id)).toEqual(['coolant', 'oil']);
+    expect(raceAlerts({}, DEFAULT_LIMITS)).toEqual([]);
+    expect([0, 1, 2].map(nextDim)).toEqual([1, 2, 0]);
+    expect(DIM_STEPS[0]).toBe(0);
+  });
+});

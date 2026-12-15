@@ -65,3 +65,54 @@ export function adjustShift(limits: RaceLimits, deltaRpm: number): RaceLimits {
   const shiftRpm = Math.min(Math.max(limits.shiftRpm + deltaRpm, 2000), limits.redlineRpm - 100);
   return { ...limits, shiftRpm };
 }
+
+/** One screen of the race mode: a big value, two medium ones and three small ones. */
+export interface RacePage {
+  id: string;
+  name: string;
+  big: string;
+  mids: [string, string];
+  smalls: [string, string, string];
+}
+
+/** Sensor ids as in the catalog. A value the car does not report shows "–". */
+export const RACE_PAGES: RacePage[] = [
+  { id: 'drive', name: 'Fahren', big: 'rpm', mids: ['boost', 'speed'], smalls: ['coolant', 'oil_temp', 'iat'] },
+  { id: 'cut', name: 'Motor', big: 'rpm', mids: ['boost', 'throttle'], smalls: ['timing', 'load', 'maf'] },
+  { id: 'temps', name: 'Temp.', big: 'coolant', mids: ['oil_temp', 'iat'], smalls: ['gr_transoil', 'cat_b1s1', 'ambient'] },
+];
+
+export interface RaceAlert {
+  id: string;
+  text: string;
+}
+
+/** Critical readings that deserve a banner. Only values that are present and fresh count. */
+export function raceAlerts(live: Record<string, number | undefined>, limits: RaceLimits): RaceAlert[] {
+  const out: RaceAlert[] = [];
+  const r = (v: number) => Math.round(v);
+  if (level(live.coolant, limits.coolantWarn, limits.coolantCrit) === 'crit') out.push({ id: 'coolant', text: `Kühlmittel ${r(live.coolant!)}°` });
+  if (level(live.oil_temp, limits.oilWarn, limits.oilCrit) === 'crit') out.push({ id: 'oil', text: `Öl ${r(live.oil_temp!)}°` });
+  return out;
+}
+
+/** Screen darkening for night driving: 0 = off. Values are the opacity of a black layer. */
+export const DIM_STEPS = [0, 0.4, 0.65] as const;
+export const nextDim = (step: number): number => (step + 1) % DIM_STEPS.length;
+
+/** Short names for the race screen, where space is tight. Anything not listed falls back to the catalog name. */
+export const RACE_LABELS: Record<string, { name: string; unit: string }> = {
+  rpm: { name: 'Drehzahl', unit: 'U/min' },
+  boost: { name: 'Ladedruck', unit: 'bar' },
+  speed: { name: 'Tempo', unit: 'km/h' },
+  throttle: { name: 'Gas', unit: '%' },
+  coolant: { name: 'Kühlmittel', unit: '°C' },
+  oil_temp: { name: 'Öl', unit: '°C' },
+  iat: { name: 'Ansaugluft', unit: '°C' },
+  timing: { name: 'Zündwinkel', unit: '°' },
+  load: { name: 'Last', unit: '%' },
+  maf: { name: 'Luftmasse', unit: 'g/s' },
+  gr_transoil: { name: 'Getriebeöl', unit: '°C' },
+  cat_b1s1: { name: 'Kat', unit: '°C' },
+  ambient: { name: 'Außen', unit: '°C' },
+};

@@ -67,7 +67,7 @@ export default function App() {
   if (race && live) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg }}>
-        <RaceMode values={drive.values} recording={drive.recording} onMark={drive.markNow} onExit={exitRace} />
+        <RaceMode values={drive.values} recording={drive.recording} rate={drive.queryRate} onMark={drive.markNow} onExit={exitRace} />
       </View>
     );
   }
